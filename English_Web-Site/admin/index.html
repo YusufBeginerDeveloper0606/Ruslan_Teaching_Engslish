@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Verba English | Создать сертификат</title>
+<link rel="stylesheet" href="../assets/common.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="../assets/supabase-config.js"></script>
+<style>
+.upload-box{border:2px dashed #c8b98f;border-radius:12px;padding:22px;text-align:center;background:#fcfaf5}
+.preview-wrap{margin:14px 0;background:#f4f1e9;border-radius:12px;padding:12px;text-align:center}
+.preview-wrap img{max-width:100%;max-height:420px;object-fit:contain}
+.actions{display:flex;gap:8px;flex-wrap:wrap}.actions .btn{padding:9px 12px;font-size:13px}
+.table-wrap{overflow-x:auto}.muted{color:#687386;font-size:13px}.inline-check{display:flex;align-items:center;gap:8px;margin:12px 0}.inline-check input{width:auto}
+</style>
+</head>
+<body>
+<main class="wrap"><section class="panel">
+<div class="top"><div><div class="brand">VERBA ENGLISH</div><h1>Создать сертификат</h1><p class="sub">Загрузите готовый дизайн и заполните данные ученика.</p></div><button id="logout" class="btn hidden">Выйти</button></div>
+<div id="login"><h2>Вход администратора</h2><form id="loginForm">
+<label class="field"><span>Email</span><input id="email" type="email" required></label>
+<label class="field"><span>Пароль</span><input id="password" type="password" required></label>
+<button class="btn gold">Войти</button></form></div>
+<div id="app" class="hidden">
+<form id="createForm">
+<h2>1. Готовый сертификат</h2>
+<div class="upload-box"><p><b>Загрузите сертификат в формате PNG</b></p><p class="muted">Загружается уже полностью оформленное изображение. Система не меняет его дизайн и текст.</p>
+<input id="certificateImage" type="file" accept="image/png" required></div>
+<div id="previewWrap" class="preview-wrap hidden"><img id="imagePreview" alt="Предпросмотр сертификата"><p class="muted" id="imageInfo"></p></div>
+<h2>2. Данные сертификата</h2>
+<label class="field"><span>ФИО ученика</span><input id="student" required maxlength="160"></label>
+<div class="row">
+<label class="field"><span>Уровень CEFR</span><select id="level"><option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option></select></label>
+<label class="field"><span>Дата экзамена</span><input id="date" type="date" required></label>
+</div>
+<label class="field"><span>Дата выдачи сертификата</span><input id="issueDate" type="date" required></label>
+<div class="row">
+<label class="field"><span>Reading (0–100)</span><input id="reading" type="number" min="0" max="100"></label>
+<label class="field"><span>Listening (0–100)</span><input id="listening" type="number" min="0" max="100"></label>
+</div>
+<div class="row">
+<label class="field"><span>Writing (0–100)</span><input id="writing" type="number" min="0" max="100"></label>
+<label class="field"><span>Speaking (0–100)</span><input id="speaking" type="number" min="0" max="100"></label>
+</div>
+<label class="field"><span>Общий балл (0–100)</span><input id="overall" type="number" min="0" max="100"></label>
+<label class="inline-check"><input id="consent" type="checkbox"> Публиковать имя и изображение сертификата на общей странице (требуется согласие ученика)</label>
+<label class="inline-check"><input id="isTest" type="checkbox"> Это тестовый сертификат (его можно будет удалить)</label>
+<button id="createButton" class="btn gold" type="submit">Сохранить сертификат</button>
+</form>
+<div id="notice" class="msg hidden"></div><div id="certificate" class="hidden"></div>
+<h2>Зарегистрированные сертификаты</h2><button id="refresh" class="btn">Обновить список</button><div id="list"></div>
+<p class="small">Публичная проверка: <a href="../certificates/" target="_blank" rel="noopener">Посмотреть сертификат</a></p>
+</div></section></main>
+<script>
+const sb=window.supabase.createClient(window.VERBA_SUPABASE_URL,window.VERBA_SUPABASE_KEY);
+const $=s=>document.querySelector(s);
+const BUCKET='certificate-images';
+function esc(x){return String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function msg(t,good=false){$('#notice').textContent=t;$('#notice').className='msg '+(good?'good':'bad');$('#notice').classList.remove('hidden');}
+function num(id){const v=$(id).value;return v===''?null:Number(v);}
+let selectedPng=null;
+$('#certificateImage').addEventListener('change',()=>{
+ const f=$('#certificateImage').files[0]; selectedPng=null;
+ if(!f){$('#previewWrap').classList.add('hidden');return;}
+ if(f.type!=='image/png'){msg('Нужен файл PNG.');$('#certificateImage').value='';return;}
+ if(f.size>8*1024*1024){msg('Файл слишком большой. Максимальный размер — 8 МБ.');$('#certificateImage').value='';return;}
+ selectedPng=f;
+ const reader=new FileReader();
+ reader.onload=()=>{$('#imagePreview').src=reader.result;$('#imageInfo').textContent=`${f.name} · ${(f.size/1024/1024).toFixed(2)} МБ`;$('#previewWrap').classList.remove('hidden');};
+ reader.readAsDataURL(f);
+});
+async function setSession(s){$('#login').classList.toggle('hidden',!!s);$('#app').classList.toggle('hidden',!s);$('#logout').classList.toggle('hidden',!s);if(s)await loadList();}
+$('#loginForm').onsubmit=async e=>{e.preventDefault();const {data,error}=await sb.auth.signInWithPassword({email:$('#email').value,password:$('#password').value});if(error)return alert(error.message);await setSession(data.session);};
+$('#logout').onclick=async()=>{await sb.auth.signOut();await setSession(null);};
+sb.auth.getSession().then(({data})=>setSession(data.session));
+$('#createForm').onsubmit=async e=>{
+ e.preventDefault();
+ if(!selectedPng){msg('Сначала загрузите готовый PNG-сертификат.');return;}
+ const button=$('#createButton');button.disabled=true;button.textContent='Загрузка и сохранение…';
+ let uploadedPath=null;
+ try{
+  const {data:userData}=await sb.auth.getUser();
+  if(!userData.user)throw new Error('Сессия истекла. Войдите снова.');
+  const safeName=crypto.randomUUID()+'.png';
+  uploadedPath=`certificates/${safeName}`;
+  const {error:uploadError}=await sb.storage.from(BUCKET).upload(uploadedPath,selectedPng,{contentType:'image/png',cacheControl:'3600',upsert:false});
+  if(uploadError)throw uploadError;
+  const payload={
+   student_name:$('#student').value.trim(),level:$('#level').value,assessment_date:$('#date').value,issue_date:$('#issueDate').value,
+   reading:num('#reading'),listening:num('#listening'),writing:num('#writing'),speaking:num('#speaking'),overall:num('#overall'),
+   public_name_consent:$('#consent').checked,public_scores_consent:false,is_test:$('#isTest').checked,image_path:uploadedPath
+  };
+  const {data,error}=await sb.functions.invoke('create-certificate',{body:payload});
+  if(error)throw error;if(data?.error)throw new Error(data.error);
+  msg('Сертификат '+data.certificate.certificate_id+' сохранён. Файл не скачивается автоматически.',true);
+  // No automatic download: the admin only registers the uploaded original PNG.
+  $('#certificate').classList.remove('hidden');
+  $('#certificate').innerHTML=`<div class="msg good">Сертификат зарегистрирован. QR-код общий для страницы сертификатов. ID: <b>${esc(data.certificate.certificate_id)}</b></div><p><a href="../certificates/" target="_blank" rel="noopener">Открыть общую страницу сертификатов</a></p>`;
+  $('#createForm').reset();selectedPng=null;$('#previewWrap').classList.add('hidden');await loadList();
+ }catch(err){
+  console.error(err);msg('Не удалось сохранить сертификат: '+(err.message||String(err)));
+  // If upload succeeded but database insert failed, leave file for manual cleanup rather than risk deleting a referenced object.
+ }finally{button.disabled=false;button.textContent='Сохранить сертификат';}
+};
+async function loadList(){
+ const {data:sessionData}=await sb.auth.getSession();const token=sessionData.session?.access_token;
+ if(!token){$('#list').textContent='Войдите снова.';return;}
+ const res=await fetch(window.VERBA_SUPABASE_URL+'/functions/v1/admin-certificates',{headers:{Authorization:'Bearer '+token,apikey:window.VERBA_SUPABASE_KEY}});
+ const result=await res.json();
+ if(!res.ok){$('#list').textContent='Ошибка '+res.status+': '+(result.error||result.message||JSON.stringify(result));return;}
+ const data=result.certificates||[];
+ if(!data.length){$('#list').textContent='Сертификатов пока нет.';return;}
+ $('#list').innerHTML='<div class="table-wrap"><table class="table"><thead><tr><th>ID</th><th>Ученик</th><th>Уровень</th><th>Статус</th><th>Действия</th></tr></thead><tbody>'+data.map(c=>`<tr><td>${esc(c.certificate_id)}</td><td>${esc(c.student_name)}</td><td>${esc(c.level)}</td><td>${esc(c.status)}</td><td><div class="actions">${c.status==='valid'?`<button class="btn danger" data-revoke="${esc(c.certificate_id)}">Отозвать</button>`:''}${(c.is_test===true || /^Test Student/i.test(c.student_name||''))?`<button class="btn danger" data-delete-test="${esc(c.certificate_id)}">Удалить тест</button>`:''}</div></td></tr>`).join('')+'</tbody></table></div>';
+ document.querySelectorAll('[data-revoke]').forEach(b=>b.onclick=async()=>{const id=b.dataset.revoke;if(!confirm('Отозвать сертификат '+id+'?'))return;const {data,error}=await sb.functions.invoke('revoke-certificate',{body:{certificate_id:id}});if(error||data?.error){alert(error?.message||data.error);return;}await loadList();});
+ document.querySelectorAll('[data-delete-test]').forEach(b=>b.onclick=async()=>{const id=b.dataset.deleteTest;if(!confirm('Безвозвратно удалить ТЕСТОВЫЙ сертификат '+id+'?'))return;const {data:sd}=await sb.auth.getSession();const token=sd.session?.access_token;const res=await fetch(window.VERBA_SUPABASE_URL+'/functions/v1/delete-test-certificate',{method:'POST',headers:{Authorization:'Bearer '+token,apikey:window.VERBA_SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify({certificate_id:id})});const out=await res.json();if(!res.ok){alert(out.error||out.message||'Ошибка удаления');return;}await loadList();});
+}
+$('#refresh').onclick=loadList;
+</script></body></html>

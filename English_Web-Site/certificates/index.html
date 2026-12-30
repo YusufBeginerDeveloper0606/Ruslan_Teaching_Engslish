@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Сертификаты | Verba English</title><link rel="stylesheet" href="../assets/common.css">
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="../assets/supabase-config.js"></script>
+<style>
+.cert-card{border:1px solid #e5eaf3;border-radius:18px;padding:24px;margin:20px 0;background:#fff;box-shadow:0 10px 30px #14213b0d}
+.cert-image{display:block;max-width:100%;max-height:620px;object-fit:contain;margin:20px auto;border:1px solid #e5eaf3;border-radius:12px;background:#f7f9fd}
+.status{font-weight:800;letter-spacing:.04em;color:#197447}.lookup{display:flex;gap:10px;flex-wrap:wrap;margin:20px 0}.lookup input{flex:1;min-width:200px}
+.cert-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.cert-actions button{cursor:pointer}
+</style></head><body><main class="wrap"><section class="panel">
+<div class="brand">VERBA ENGLISH</div><h1>Сертификаты</h1><p class="sub">Найдите сертификат по номеру или просмотрите опубликованные сертификаты Verba English.</p>
+<form id="searchForm"><div class="lookup"><input id="certificateId" placeholder="Номер сертификата, например VE-2026-0001"><button class="btn gold">Найти</button></div></form>
+<div id="message" class="msg hidden"></div><div id="list"></div>
+<p class="small">Публично отображаются только сертификаты, для которых получено согласие на публикацию имени и изображения. Сертификат Verba English является независимой оценкой и не является государственным или международно аккредитованным документом.</p>
+<p><a href="../">Главная</a></p></section></main>
+<script>
+const $=s=>document.querySelector(s),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function statusText(s){return s==='valid'?'ДЕЙСТВИТЕЛЕН':'ОТОЗВАН';}
+function card(c){return `<article class="cert-card"><h2>${esc(c.student_name||'Сертификат')}</h2><p><b>Номер:</b> ${esc(c.certificate_id)}</p><p><b>Уровень:</b> ${esc(c.level)}</p><p><b>Дата экзамена:</b> ${esc(c.assessment_date)}</p><p><b>Дата выдачи:</b> ${esc(c.issue_date)}</p><p class="status">${statusText(c.status)}</p>${c.image_url?`<img class="cert-image" src="${esc(c.image_url)}" alt="Диплом ${esc(c.certificate_id)}">`:'<p>Изображение диплома недоступно.</p>'}${c.scores?`<p><b>Общий балл:</b> ${esc(c.scores.overall??'—')}</p>`:''}<div class="cert-actions">${c.image_url?`<button type="button" class="btn gold" data-pdf="${esc(c.certificate_id)}" data-image="${encodeURIComponent(c.image_url)}">Скачать диплом PDF</button>`:''}</div></article>`;}
+async function load(id=''){
+ const msg=$('#message');msg.className='msg';msg.textContent='Загружаем сертификаты…';msg.classList.remove('hidden');$('#list').innerHTML='';
+ try{
+  const url=window.VERBA_SUPABASE_URL+'/functions/v1/public-certificates'+(id?'?id='+encodeURIComponent(id):'');
+  const res=await fetch(url,{headers:{apikey:window.VERBA_SUPABASE_KEY}}),data=await res.json();
+  if(!res.ok)throw new Error(data.error||data.message||'Не удалось загрузить сертификаты');
+  const items=id?[data]:(data.certificates||[]);
+  msg.className='msg '+(items.length?'good':'bad');msg.textContent=items.length?(id?'Сертификат найден.':'Опубликованные сертификаты'):'Пока нет опубликованных сертификатов.';
+  $('#list').innerHTML=items.map(card).join('');
+  document.querySelectorAll('[data-pdf]').forEach(b=>b.onclick=async()=>{
+  const originalText=b.textContent;
+  b.disabled=true;
+  b.textContent='Подготовка PDF…';
+  try{await downloadPdf(b.dataset.image,b.dataset.pdf);}
+  finally{b.disabled=false;b.textContent=originalText;}
+ });
+ }catch(e){msg.className='msg bad';msg.textContent=e.message;}
+}
+async function downloadPdf(encodedUrl,id){
+ try{
+  const url=decodeURIComponent(encodedUrl),r=await fetch(url);if(!r.ok)throw new Error('Не удалось получить изображение диплома');
+  const blob=await r.blob(),dataUrl=await new Promise((resolve,reject)=>{const fr=new FileReader();fr.onload=()=>resolve(fr.result);fr.onerror=reject;fr.readAsDataURL(blob);});
+  const {jsPDF}=window.jspdf;const img=new Image();img.src=dataUrl;await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;});
+  const landscape=img.width>=img.height,pdf=new jsPDF({orientation:landscape?'landscape':'portrait',unit:'mm',format:'a4'});
+  const pw=landscape?297:210,ph=landscape?210:297,ratio=Math.min(pw/img.width,ph/img.height),w=img.width*ratio,h=img.height*ratio;
+  pdf.addImage(dataUrl,'PNG',(pw-w)/2,(ph-h)/2,w,h);pdf.save(id+'.pdf');
+ }catch(e){alert('Не удалось скачать диплом: '+e.message);}
+}
+$('#searchForm').onsubmit=e=>{e.preventDefault();load($('#certificateId').value.trim());};
+const id=new URLSearchParams(location.search).get('id');if(id){$('#certificateId').value=id;load(id);}else load();
+</script></body></html>
